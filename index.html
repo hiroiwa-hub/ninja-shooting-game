@@ -1,0 +1,792 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>忍者ボスシューティング</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #000;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 100vh;
+    font-family: 'Arial', sans-serif;
+    overflow: hidden;
+  }
+  #gameContainer {
+    position: relative;
+    width: 480px;
+    height: 640px;
+  }
+  canvas { display: block; border: 2px solid #333; }
+  #ui {
+    position: absolute;
+    top: 10px; left: 10px; right: 10px;
+    display: flex;
+    justify-content: space-between;
+    color: #fff;
+    font-size: 15px;
+    pointer-events: none;
+    text-shadow: 0 0 8px #0ff;
+  }
+  #bossHpBar {
+    position: absolute;
+    top: 36px; left: 10px; right: 10px;
+    pointer-events: none;
+  }
+  #bossHpLabel {
+    color: #f55;
+    font-size: 13px;
+    text-shadow: 0 0 6px #f55;
+    margin-bottom: 3px;
+  }
+  #bossHpBg {
+    width: 100%;
+    height: 12px;
+    background: #333;
+    border-radius: 6px;
+    overflow: hidden;
+    border: 1px solid #555;
+  }
+  #bossHpFill {
+    height: 100%;
+    background: linear-gradient(90deg, #f00, #f80);
+    border-radius: 6px;
+    transition: width 0.05s;
+    box-shadow: 0 0 8px #f55;
+  }
+  #overlay {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0,0,0,0.80);
+    color: #fff;
+  }
+  #overlay h1 {
+    font-size: 38px;
+    color: #0ff;
+    text-shadow: 0 0 20px #0ff;
+    margin-bottom: 8px;
+  }
+  #overlay p { font-size: 15px; color: #aaa; margin-bottom: 4px; }
+  #overlay .score-display {
+    font-size: 26px; color: #ff0;
+    text-shadow: 0 0 12px #ff0;
+    margin: 14px 0;
+  }
+  #startBtn {
+    margin-top: 18px;
+    padding: 12px 44px;
+    font-size: 20px;
+    background: transparent;
+    border: 2px solid #0ff;
+    color: #0ff;
+    cursor: pointer;
+    border-radius: 6px;
+    text-shadow: 0 0 8px #0ff;
+    box-shadow: 0 0 16px #0ff4;
+    transition: all 0.2s;
+  }
+  #startBtn:hover { background: #0ff2; box-shadow: 0 0 30px #0ff8; }
+  #bossNameBanner {
+    position: absolute;
+    top: 62px; left: 0; right: 0;
+    text-align: center;
+    font-size: 22px;
+    font-weight: bold;
+    color: #ff0;
+    text-shadow: 0 0 16px #ff0;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.5s;
+  }
+</style>
+</head>
+<body>
+<div id="gameContainer">
+  <canvas id="canvas" width="480" height="640"></canvas>
+  <div id="ui">
+    <span id="scoreUI">SCORE: 0</span>
+    <span id="bossNumUI">BOSS 1 / 9</span>
+    <span id="livesUI">♥ ♥ ♥</span>
+  </div>
+  <div id="bossHpBar">
+    <div id="bossHpLabel">BOSS HP</div>
+    <div id="bossHpBg"><div id="bossHpFill" style="width:100%"></div></div>
+  </div>
+  <div id="bossNameBanner"></div>
+  <div id="overlay">
+    <h1>忍者ボスラッシュ</h1>
+    <p>← → ↑ ↓ / WASD で移動</p>
+    <p>スペース or クリックで射撃</p>
+    <p>9体のボスを倒せ！</p>
+    <div class="score-display" id="finalScore" style="display:none"></div>
+    <button id="startBtn">START</button>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+
+// ─── Boss Definitions ───────────────────────────────────────────────────────
+const BOSS_DEFS = [
+  {
+    file: 'images/inu_ninja.png',
+    name: '犬忍者',
+    hp: 80,
+    drawW: 150, drawH: 150,
+    hitR: 60,
+    color: '#f88',
+    move: 'sine',          // 左右サイン波
+    attack: 'aimed',       // 自機狙い
+    shootInterval: 90,
+    bulletSpd: 3,
+    bulletCount: 1,
+  },
+  {
+    file: 'images/ninja_bad_dog.png',
+    name: '悪の犬忍者',
+    hp: 120,
+    drawW: 160, drawH: 160,
+    hitR: 65,
+    color: '#fa5',
+    move: 'sine_fast',
+    attack: 'spread3',     // 3Way
+    shootInterval: 70,
+    bulletSpd: 3.5,
+    bulletCount: 3,
+  },
+  {
+    file: 'images/ninja_kabe.png',
+    name: '壁忍者',
+    hp: 200,
+    drawW: 170, drawH: 170,
+    hitR: 70,
+    color: '#aaf',
+    move: 'slow_lr',       // ゆっくり左右
+    attack: 'burst',       // 5連射aimed
+    shootInterval: 60,
+    bulletSpd: 3,
+    bulletCount: 5,
+  },
+  {
+    file: 'images/ninja_kaginawa.png',
+    name: '鉤縄忍者',
+    hp: 160,
+    drawW: 155, drawH: 155,
+    hitR: 62,
+    color: '#af8',
+    move: 'pendulum',      // 振り子
+    attack: 'aimed',
+    shootInterval: 65,
+    bulletSpd: 4,
+    bulletCount: 1,
+  },
+  {
+    file: 'images/ninja_kakuremi.png',
+    name: '隠れ身の術',
+    hp: 180,
+    drawW: 155, drawH: 155,
+    hitR: 62,
+    color: '#8ff',
+    move: 'teleport',      // 瞬間移動
+    attack: 'aimed',
+    shootInterval: 80,
+    bulletSpd: 4.5,
+    bulletCount: 1,
+  },
+  {
+    file: 'images/ninja_kumogakure.png',
+    name: '雲隠れ忍者',
+    hp: 220,
+    drawW: 160, drawH: 160,
+    hitR: 65,
+    color: '#ccf',
+    move: 'random_fast',   // 高速ランダム
+    attack: 'circle8',     // 8方向
+    shootInterval: 100,
+    bulletSpd: 3.5,
+    bulletCount: 8,
+  },
+  {
+    file: 'images/ninja_syuriken_man.png',
+    name: '手裏剣使い',
+    hp: 260,
+    drawW: 160, drawH: 160,
+    hitR: 65,
+    color: '#ff8',
+    move: 'sine',
+    attack: 'rotate',      // 回転弾
+    shootInterval: 10,
+    bulletSpd: 3,
+    bulletCount: 1,
+  },
+  {
+    file: 'images/ninja_tako.png',
+    name: '蛸忍者',
+    hp: 320,
+    drawW: 175, drawH: 175,
+    hitR: 72,
+    color: '#f8f',
+    move: 'float',         // 上下フロート
+    attack: 'circle16',    // 16方向
+    shootInterval: 80,
+    bulletSpd: 3,
+    bulletCount: 16,
+  },
+  {
+    file: 'images/ninja_tenjo.png',
+    name: '天井忍者【最終ボス】',
+    hp: 500,
+    drawW: 190, drawH: 190,
+    hitR: 80,
+    color: '#f44',
+    move: 'complex',       // 複合
+    attack: 'mixed',       // 混合
+    shootInterval: 40,
+    bulletSpd: 4,
+    bulletCount: 3,
+  },
+];
+
+// ─── State ──────────────────────────────────────────────────────────────────
+let state = 'title';
+let score = 0, lives = 3, frame = 0;
+let bossIndex = 0;
+let boss = null;
+let bossPhase = 'enter'; // enter | fight | dead | cleared
+let bossEnterY = -200;
+let bossFlashTimer = 0;
+let rotateAngle = 0;
+let stageClearTimer = 0;
+let allClear = false;
+
+// ─── Images ─────────────────────────────────────────────────────────────────
+const bossImages = [];
+BOSS_DEFS.forEach((def, i) => {
+  const img = new Image();
+  img.src = def.file;
+  bossImages[i] = img;
+});
+
+// ─── Stars ──────────────────────────────────────────────────────────────────
+const stars = Array.from({length: 120}, () => ({
+  x: Math.random() * W, y: Math.random() * H,
+  r: Math.random() * 1.5 + 0.3,
+  speed: Math.random() * 1.5 + 0.5,
+  bright: Math.random()
+}));
+
+// ─── Player ─────────────────────────────────────────────────────────────────
+const player = {
+  x: W/2, y: H - 80, w: 40, h: 40,
+  speed: 5, shootCooldown: 0, invincible: 0
+};
+
+let bullets = [], enemyBullets = [], particles = [];
+
+// ─── Input ──────────────────────────────────────────────────────────────────
+const keys = {};
+let mouseDown = false;
+canvas.addEventListener('mousedown', () => mouseDown = true);
+canvas.addEventListener('mouseup', () => mouseDown = false);
+window.addEventListener('keydown', e => { keys[e.code] = true; if (e.code==='Space') e.preventDefault(); });
+window.addEventListener('keyup', e => keys[e.code] = false);
+document.getElementById('startBtn').addEventListener('click', startGame);
+
+// ─── Start ──────────────────────────────────────────────────────────────────
+function startGame() {
+  state = 'playing';
+  score = 0; lives = 3; frame = 0;
+  bossIndex = 0; allClear = false;
+  bullets = []; enemyBullets = []; particles = [];
+  player.x = W/2; player.y = H-80;
+  player.shootCooldown = 0; player.invincible = 0;
+  document.getElementById('overlay').style.display = 'none';
+  document.getElementById('finalScore').style.display = 'none';
+  spawnBoss();
+  requestAnimationFrame(loop);
+}
+
+// ─── Boss spawn ─────────────────────────────────────────────────────────────
+function spawnBoss() {
+  const def = BOSS_DEFS[bossIndex];
+  boss = {
+    ...def,
+    x: W/2, y: -def.drawH,
+    hp: def.hp, maxHp: def.hp,
+    shootTimer: def.shootInterval,
+    moveTimer: 0,
+    moveTargetX: W/2,
+    moveTargetY: 130,
+    vx: 0, vy: 0,
+    alpha: 1,
+    dead: false,
+    pendulumAngle: 0,
+    floatBase: 130,
+    complexPhase: 0,
+  };
+  bossPhase = 'enter';
+  enemyBullets = [];
+  rotateAngle = 0;
+  showBossBanner(def.name);
+  document.getElementById('bossNumUI').textContent = `BOSS ${bossIndex+1} / 9`;
+}
+
+function showBossBanner(name) {
+  const el = document.getElementById('bossNameBanner');
+  el.textContent = '⚔ ' + name + ' ⚔';
+  el.style.opacity = '1';
+  setTimeout(() => { el.style.opacity = '0'; }, 2500);
+}
+
+// ─── Particles ──────────────────────────────────────────────────────────────
+function spawnParticles(x, y, color, count=14, speedScale=1) {
+  for (let i = 0; i < count; i++) {
+    const a = Math.random()*Math.PI*2;
+    const spd = (Math.random()*3+1)*speedScale;
+    particles.push({
+      x, y,
+      vx: Math.cos(a)*spd, vy: Math.sin(a)*spd,
+      life: 30+Math.random()*25, maxLife: 55,
+      color, r: Math.random()*3+1.5
+    });
+  }
+}
+
+// ─── Collision circle vs rect ────────────────────────────────────────────────
+function bulletHitsBoss(b) {
+  if (!boss) return false;
+  const dx = b.x - boss.x, dy = b.y - boss.y;
+  return Math.sqrt(dx*dx+dy*dy) < boss.hitR + 4;
+}
+function bossHitsPlayer() {
+  if (!boss) return false;
+  const dx = player.x - boss.x, dy = player.y - boss.y;
+  return Math.sqrt(dx*dx+dy*dy) < boss.hitR + player.w/2;
+}
+function bulletHitsPlayer(b) {
+  return Math.abs(b.x-player.x)<(b.w+player.w)/2 && Math.abs(b.y-player.y)<(b.h+player.h)/2;
+}
+
+// ─── Boss move ───────────────────────────────────────────────────────────────
+function updateBossMove() {
+  if (!boss || bossPhase !== 'fight') return;
+  boss.moveTimer++;
+  const spd = 1.5 + bossIndex * 0.15;
+
+  switch (boss.move) {
+    case 'sine':
+      boss.x = W/2 + Math.sin(boss.moveTimer * 0.02) * (W/2 - boss.drawW/2 - 20);
+      boss.y = 130 + Math.sin(boss.moveTimer * 0.015) * 30;
+      break;
+    case 'sine_fast':
+      boss.x = W/2 + Math.sin(boss.moveTimer * 0.035) * (W/2 - boss.drawW/2 - 20);
+      boss.y = 130 + Math.sin(boss.moveTimer * 0.025) * 35;
+      break;
+    case 'slow_lr':
+      boss.x = W/2 + Math.sin(boss.moveTimer * 0.01) * (W/2 - boss.drawW/2 - 10);
+      boss.y = 140;
+      break;
+    case 'pendulum':
+      boss.pendulumAngle += 0.025;
+      boss.x = W/2 + Math.sin(boss.pendulumAngle) * (W/2 - 80);
+      boss.y = 130 + Math.abs(Math.sin(boss.pendulumAngle)) * 40;
+      break;
+    case 'teleport':
+      if (boss.moveTimer % 120 === 0) {
+        boss.x = 60 + Math.random()*(W-120);
+        boss.y = 80 + Math.random()*140;
+        spawnParticles(boss.x, boss.y, '#8ff', 16);
+      }
+      break;
+    case 'random_fast':
+      if (boss.moveTimer % 60 === 0) {
+        boss.moveTargetX = 60 + Math.random()*(W-120);
+        boss.moveTargetY = 70 + Math.random()*160;
+      }
+      boss.x += (boss.moveTargetX - boss.x) * 0.06;
+      boss.y += (boss.moveTargetY - boss.y) * 0.06;
+      break;
+    case 'float':
+      boss.x = W/2 + Math.sin(boss.moveTimer * 0.018) * (W/2 - 90);
+      boss.y = boss.floatBase + Math.sin(boss.moveTimer * 0.03) * 50;
+      break;
+    case 'complex':
+      boss.complexPhase += 0.02;
+      boss.x = W/2 + Math.sin(boss.complexPhase) * Math.cos(boss.complexPhase*0.7) * (W/2-90);
+      boss.y = 130 + Math.sin(boss.complexPhase*1.3) * 60;
+      break;
+  }
+}
+
+// ─── Boss shoot ──────────────────────────────────────────────────────────────
+function updateBossShoot() {
+  if (!boss || bossPhase !== 'fight') return;
+  boss.shootTimer--;
+  if (boss.shootTimer > 0) return;
+  boss.shootTimer = boss.shootInterval;
+
+  const spd = boss.bulletSpd;
+  const dx = player.x - boss.x, dy = player.y - boss.y;
+  const dist = Math.sqrt(dx*dx+dy*dy) || 1;
+  const baseAngle = Math.atan2(dy, dx);
+
+  switch (boss.attack) {
+    case 'aimed':
+      addEnemyBullet(boss.x, boss.y, Math.cos(baseAngle)*spd, Math.sin(baseAngle)*spd);
+      break;
+    case 'spread3': {
+      for (let i=-1; i<=1; i++) {
+        const a = baseAngle + i * 0.3;
+        addEnemyBullet(boss.x, boss.y, Math.cos(a)*spd, Math.sin(a)*spd);
+      }
+      break;
+    }
+    case 'burst':
+      // 5発連射（時間差）
+      for (let i=0; i<5; i++) {
+        setTimeout(() => {
+          if (boss && bossPhase==='fight') {
+            const dx2=player.x-boss.x, dy2=player.y-boss.y, d2=Math.sqrt(dx2*dx2+dy2*dy2)||1;
+            addEnemyBullet(boss.x, boss.y, dx2/d2*spd, dy2/d2*spd);
+          }
+        }, i*120);
+      }
+      break;
+    case 'circle8': {
+      for (let i=0; i<8; i++) {
+        const a = (Math.PI*2/8)*i + rotateAngle;
+        addEnemyBullet(boss.x, boss.y, Math.cos(a)*spd, Math.sin(a)*spd);
+      }
+      rotateAngle += 0.2;
+      break;
+    }
+    case 'rotate':
+      addEnemyBullet(boss.x, boss.y, Math.cos(rotateAngle)*spd, Math.sin(rotateAngle)*spd);
+      rotateAngle += 0.35;
+      break;
+    case 'circle16': {
+      for (let i=0; i<16; i++) {
+        const a = (Math.PI*2/16)*i + rotateAngle;
+        addEnemyBullet(boss.x, boss.y, Math.cos(a)*spd, Math.sin(a)*spd);
+      }
+      rotateAngle += 0.15;
+      break;
+    }
+    case 'mixed': {
+      // 3Way aimed + rotate
+      for (let i=-1; i<=1; i++) {
+        const a = baseAngle + i*0.35;
+        addEnemyBullet(boss.x, boss.y, Math.cos(a)*spd, Math.sin(a)*spd);
+      }
+      addEnemyBullet(boss.x, boss.y, Math.cos(rotateAngle)*spd*1.2, Math.sin(rotateAngle)*spd*1.2);
+      addEnemyBullet(boss.x, boss.y, Math.cos(rotateAngle+Math.PI)*spd*1.2, Math.sin(rotateAngle+Math.PI)*spd*1.2);
+      rotateAngle += 0.3;
+      break;
+    }
+  }
+}
+
+function addEnemyBullet(x, y, vx, vy) {
+  enemyBullets.push({ x, y, vx, vy, w:10, h:10 });
+}
+
+// ─── Update ──────────────────────────────────────────────────────────────────
+function update() {
+  frame++;
+
+  // Stars
+  stars.forEach(s => { s.y += s.speed; if (s.y > H) { s.y=0; s.x=Math.random()*W; } });
+
+  // Player move
+  if (keys['ArrowLeft']||keys['KeyA']) player.x = Math.max(player.w/2, player.x - player.speed);
+  if (keys['ArrowRight']||keys['KeyD']) player.x = Math.min(W-player.w/2, player.x + player.speed);
+  if (keys['ArrowUp']||keys['KeyW']) player.y = Math.max(player.h/2+60, player.y - player.speed);
+  if (keys['ArrowDown']||keys['KeyS']) player.y = Math.min(H-player.h/2, player.y + player.speed);
+
+  // Player shoot
+  if (player.shootCooldown > 0) player.shootCooldown--;
+  if ((keys['Space']||mouseDown) && player.shootCooldown <= 0) {
+    bullets.push({x:player.x-10, y:player.y-player.h/2, w:5, h:16, vy:-12});
+    bullets.push({x:player.x+10, y:player.y-player.h/2, w:5, h:16, vy:-12});
+    player.shootCooldown = 10;
+  }
+  if (player.invincible > 0) player.invincible--;
+
+  // ─ Boss phase logic ─
+  if (bossPhase === 'enter' && boss) {
+    boss.y += 2.5;
+    if (boss.y >= 130) { boss.y = 130; bossPhase = 'fight'; }
+  }
+
+  if (bossPhase === 'fight') {
+    updateBossMove();
+    updateBossShoot();
+  }
+
+  if (bossPhase === 'dead') {
+    stageClearTimer--;
+    boss.alpha = Math.max(0, boss.alpha - 0.015);
+    spawnParticles(
+      boss.x + (Math.random()-0.5)*boss.drawW,
+      boss.y + (Math.random()-0.5)*boss.drawH,
+      boss.color, 3, 1.5
+    );
+    if (stageClearTimer <= 0) {
+      bossIndex++;
+      if (bossIndex >= BOSS_DEFS.length) {
+        allClear = true;
+        state = 'gameover';
+        showGameOver(true);
+      } else {
+        spawnBoss();
+      }
+    }
+  }
+
+  if (bossPhase === 'cleared') {
+    stageClearTimer--;
+    if (stageClearTimer <= 0) {
+      bossIndex++;
+      if (bossIndex >= BOSS_DEFS.length) {
+        allClear = true;
+        state = 'gameover';
+        showGameOver(true);
+      } else {
+        spawnBoss();
+      }
+    }
+  }
+
+  // ─ Move player bullets ─
+  bullets = bullets.filter(b => { b.y += b.vy; return b.y > -20; });
+
+  // ─ Move enemy bullets ─
+  enemyBullets = enemyBullets.filter(b => {
+    b.x += b.vx; b.y += b.vy;
+    return b.y < H+20 && b.x > -20 && b.x < W+20;
+  });
+
+  // ─ Player bullets vs Boss ─
+  if (boss && (bossPhase==='fight' || bossPhase==='enter')) {
+    bullets.forEach(b => {
+      if (bulletHitsBoss(b)) {
+        b._dead = true;
+        boss.hp = Math.max(0, boss.hp - 1);
+        bossFlashTimer = 5;
+        spawnParticles(b.x, b.y, boss.color, 5);
+        if (boss.hp <= 0 && bossPhase === 'fight') {
+          bossPhase = 'dead';
+          stageClearTimer = 120;
+          score += 1000 * (bossIndex + 1);
+          spawnParticles(boss.x, boss.y, boss.color, 60, 2);
+          enemyBullets = [];
+        }
+      }
+    });
+    bullets = bullets.filter(b => !b._dead);
+  }
+  if (bossFlashTimer > 0) bossFlashTimer--;
+
+  // ─ Enemy bullets vs Player ─
+  if (player.invincible <= 0) {
+    enemyBullets.forEach(b => {
+      if (bulletHitsPlayer(b)) {
+        b._dead = true;
+        lives--;
+        player.invincible = 90;
+        spawnParticles(player.x, player.y, '#0ff', 20);
+        if (lives <= 0) { state='gameover'; showGameOver(false); }
+      }
+    });
+    enemyBullets = enemyBullets.filter(b => !b._dead);
+    // Boss body vs Player
+    if (boss && bossPhase==='fight' && bossHitsPlayer()) {
+      lives--;
+      player.invincible = 90;
+      spawnParticles(player.x, player.y, '#0ff', 20);
+      if (lives <= 0) { state='gameover'; showGameOver(false); }
+    }
+  }
+
+  // ─ Particles ─
+  particles.forEach(p => {
+    p.x += p.vx; p.y += p.vy;
+    p.vx *= 0.95; p.vy *= 0.95;
+    p.life--;
+  });
+  particles = particles.filter(p => p.life > 0);
+
+  // ─ UI update ─
+  document.getElementById('scoreUI').textContent = 'SCORE: ' + score;
+  document.getElementById('livesUI').textContent = lives > 0 ? '♥ '.repeat(lives).trim() : '';
+  if (boss) {
+    document.getElementById('bossHpFill').style.width = (boss.hp/boss.maxHp*100) + '%';
+  }
+}
+
+function showGameOver(clear) {
+  const overlay = document.getElementById('overlay');
+  overlay.style.display = 'flex';
+  document.querySelector('#overlay h1').textContent = clear ? 'ALL CLEAR!' : 'GAME OVER';
+  document.querySelector('#overlay h1').style.color = clear ? '#ff0' : '#0ff';
+  const fs = document.getElementById('finalScore');
+  fs.style.display = 'block';
+  fs.textContent = 'SCORE: ' + score;
+  document.getElementById('startBtn').textContent = 'RETRY';
+}
+
+// ─── Draw ────────────────────────────────────────────────────────────────────
+function drawStars() {
+  stars.forEach(s => {
+    const alpha = 0.4 + 0.6*Math.abs(Math.sin(frame*0.01*s.speed+s.bright));
+    ctx.fillStyle = `rgba(255,255,255,${alpha})`;
+    ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI*2); ctx.fill();
+  });
+}
+
+function drawPlayer() {
+  if (player.invincible > 0 && Math.floor(frame/4)%2===0) return;
+  ctx.save();
+  ctx.shadowBlur = 16; ctx.shadowColor = '#0ff';
+  ctx.fillStyle = '#0ff';
+  ctx.beginPath();
+  ctx.moveTo(player.x, player.y - player.h/2);
+  ctx.lineTo(player.x - player.w/2, player.y + player.h/2);
+  ctx.lineTo(player.x - player.w/4, player.y + player.h/4);
+  ctx.lineTo(player.x, player.y + player.h/3);
+  ctx.lineTo(player.x + player.w/4, player.y + player.h/4);
+  ctx.lineTo(player.x + player.w/2, player.y + player.h/2);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.ellipse(player.x, player.y-4, 6, 9, 0, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#f80'; ctx.shadowColor = '#f80';
+  ctx.beginPath();
+  ctx.ellipse(player.x, player.y+player.h/2+4, 6, 6+Math.sin(frame*0.3)*3, 0, 0, Math.PI*2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawBoss() {
+  if (!boss) return;
+  ctx.save();
+  ctx.globalAlpha = boss.alpha;
+  // Flash white on hit
+  if (bossFlashTimer > 0) {
+    ctx.filter = 'brightness(5) saturate(0)';
+  }
+  const img = bossImages[bossIndex < BOSS_DEFS.length ? bossIndex : BOSS_DEFS.length-1];
+  ctx.drawImage(img, boss.x - boss.drawW/2, boss.y - boss.drawH/2, boss.drawW, boss.drawH);
+  ctx.filter = 'none';
+  ctx.restore();
+
+  // HP bar on boss
+  if (bossPhase === 'fight') {
+    const bw = boss.drawW;
+    const bx = boss.x - bw/2;
+    const by = boss.y + boss.drawH/2 + 6;
+    ctx.fillStyle = '#333';
+    ctx.fillRect(bx, by, bw, 6);
+    ctx.fillStyle = boss.color;
+    ctx.shadowBlur = 6; ctx.shadowColor = boss.color;
+    ctx.fillRect(bx, by, bw*(boss.hp/boss.maxHp), 6);
+    ctx.shadowBlur = 0;
+  }
+}
+
+function drawEnemyBullets() {
+  enemyBullets.forEach(b => {
+    ctx.save();
+    ctx.shadowBlur = 10; ctx.shadowColor = '#f44';
+    ctx.fillStyle = '#f88';
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, 5, 0, Math.PI*2);
+    ctx.fill();
+    ctx.fillStyle = '#ff0';
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, 2, 0, Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+  });
+}
+
+function drawPlayerBullets() {
+  bullets.forEach(b => {
+    ctx.save();
+    ctx.shadowBlur = 10; ctx.shadowColor = '#0ff';
+    ctx.fillStyle = '#0ff';
+    ctx.fillRect(b.x-b.w/2, b.y-b.h/2, b.w, b.h);
+    ctx.globalAlpha = 0.4;
+    ctx.fillRect(b.x-b.w/4, b.y+b.h/2, b.w/2, b.h*0.5);
+    ctx.restore();
+  });
+}
+
+function drawParticles() {
+  particles.forEach(p => {
+    const alpha = p.life/p.maxLife;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = p.color;
+    ctx.shadowBlur = 8; ctx.shadowColor = p.color;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r*alpha, 0, Math.PI*2); ctx.fill();
+    ctx.restore();
+  });
+}
+
+function draw() {
+  const grad = ctx.createLinearGradient(0,0,0,H);
+  grad.addColorStop(0,'#000018'); grad.addColorStop(1,'#000a22');
+  ctx.fillStyle = grad; ctx.fillRect(0,0,W,H);
+  drawStars();
+  drawParticles();
+  if (state === 'playing') {
+    drawBoss();
+    drawEnemyBullets();
+    drawPlayerBullets();
+    drawPlayer();
+    // Stage clear flash text
+    if (bossPhase === 'dead') {
+      const alpha = Math.sin(frame*0.2)*0.5+0.5;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = '#ff0';
+      ctx.shadowBlur = 20; ctx.shadowColor = '#ff0';
+      ctx.font = 'bold 36px Arial';
+      ctx.textAlign = 'center';
+      ctx.fillText('BOSS DOWN!', W/2, H/2);
+      ctx.restore();
+    }
+  }
+}
+
+// ─── Loop ────────────────────────────────────────────────────────────────────
+function loop() {
+  if (state !== 'playing') return;
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// Title animation
+(function titleLoop() {
+  if (state !== 'title') return;
+  frame++;
+  stars.forEach(s => { s.y += s.speed; if (s.y > H) { s.y=0; s.x=Math.random()*W; } });
+  const grad = ctx.createLinearGradient(0,0,0,H);
+  grad.addColorStop(0,'#000018'); grad.addColorStop(1,'#000a22');
+  ctx.fillStyle = grad; ctx.fillRect(0,0,W,H);
+  drawStars();
+  requestAnimationFrame(titleLoop);
+})();
+</script>
+</body>
+</html>
